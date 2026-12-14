@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.20)
+project(lab1 LANGUAGES CXX CUDA)
+
+add_executable(submission src/main.cpp src/gpu.cu)
+target_include_directories(submission PRIVATE include)
+target_compile_features(submission PRIVATE cxx_std_17 cuda_std_17)
+target_compile_options(submission PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>)
+if(DEFINED LAB1_BLOCK_SIZE)
+  target_compile_definitions(submission PRIVATE LAB1_BLOCK_SIZE=${LAB1_BLOCK_SIZE})
+endif()
