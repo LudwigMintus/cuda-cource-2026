@@ -19,26 +19,26 @@
 namespace {
 
 using Clock = std::chrono::steady_clock;
-constexpr Shape kShape{768, 1024, 896};
-constexpr std::size_t kRepeats = 10;
-constexpr unsigned kWarp = 32;
-constexpr unsigned kBankBlocks = 1024;
-constexpr int kBankReads = 2048;
-static_assert(kShape.m * kShape.n >= kBankBlocks * kWarp);
+constexpr Shape bench_shape{768, 1024, 896};
+constexpr std::size_t repeat_count = 10;
+constexpr unsigned warp_size = 32;
+constexpr unsigned bank_blocks = 1024;
+constexpr int bank_reads = 2048;
+static_assert(bench_shape.m * bench_shape.n >= bank_blocks * warp_size);
 
 template <unsigned stride>
 __global__ void ReadColumn(float* output) {
-  __shared__ volatile float tile[kWarp * (kWarp + 1)];
+  __shared__ volatile float tile[warp_size * (warp_size + 1)];
   const unsigned lane = threadIdx.x;
   const unsigned offset = lane * stride;
   tile[offset] = static_cast<float>(lane);
   __syncthreads();
 
   float sum = 0.0f;
-  for (int i = 0; i < kBankReads; ++i) {
+  for (int i = 0; i < bank_reads; ++i) {
     sum += tile[offset];
   }
-  output[blockIdx.x * kWarp + lane] = sum;
+  output[blockIdx.x * warp_size + lane] = sum;
 }
 
 class KernelTimer {
@@ -73,7 +73,7 @@ double ElapsedMs(Clock::time_point start, Clock::time_point end) {
   return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
-double Median(std::array<double, kRepeats>& samples) {
+double Median(std::array<double, repeat_count>& samples) {
   std::sort(samples.begin(), samples.end());
   return (samples[(samples.size() - 1) / 2] + samples[samples.size() / 2]) /
          2.0;
@@ -88,9 +88,9 @@ void CheckBlas(cublasStatus_t status, const char* operation) {
 
 Input MakeInput() {
   Input input;
-  input.shape = kShape;
-  input.a.resize(kShape.m * kShape.k);
-  input.b.resize(kShape.k * kShape.n);
+  input.shape = bench_shape;
+  input.a.resize(bench_shape.m * bench_shape.k);
+  input.b.resize(bench_shape.k * bench_shape.n);
   for (std::size_t i = 0; i < input.a.size(); ++i) {
     input.a[i] = static_cast<float>(static_cast<int>(i % 31) - 15) / 16.0f;
   }
@@ -145,8 +145,8 @@ void BenchmarkMatmul(const char* label, const Input& input,
                      DeviceMatrices device, std::vector<float>& c,
                      const KernelTimer& timer, const Launch& launch) {
   MeasurePass(input, device, c, timer, launch);  // Прогрев.
-  std::array<std::array<double, kRepeats>, 4> times;
-  for (std::size_t i = 0; i < kRepeats; ++i) {
+  std::array<std::array<double, repeat_count>, 4> times;
+  for (std::size_t i = 0; i < repeat_count; ++i) {
     const auto pass = MeasurePass(input, device, c, timer, launch);
     for (std::size_t stage = 0; stage < pass.size(); ++stage) {
       times[stage][i] = pass[stage];
@@ -166,11 +166,11 @@ void BenchmarkMatmul(const char* label, const Input& input,
 template <unsigned stride>
 void BenchmarkBanks(float* output, const KernelTimer& timer) {
   const auto launch = [&] {
-    ReadColumn<stride><<<kBankBlocks, kWarp>>>(output);
+    ReadColumn<stride><<<bank_blocks, warp_size>>>(output);
     CheckCuda(cudaGetLastError(), "launch bank experiment");
   };
   timer.Measure(launch);  // Прогрев.
-  std::array<double, kRepeats> times;
+  std::array<double, repeat_count> times;
   for (double& ms : times) {
     ms = timer.Measure(launch);
   }

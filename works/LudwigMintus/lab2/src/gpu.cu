@@ -15,15 +15,15 @@
 
 namespace {
 
-constexpr unsigned kTile = LAB2_TILE;
-static_assert(kTile == 8 || kTile == 16 || kTile == 32);
+constexpr unsigned tile_size = LAB2_TILE;
+static_assert(tile_size == 8 || tile_size == 16 || tile_size == 32);
 
-__global__ void __launch_bounds__(kTile* kTile)
+__global__ void __launch_bounds__(tile_size* tile_size)
     Naive(Shape shape, unsigned tiles_x, const float* a, const float* b,
           float* c) {
   // Деление даёт строку блока в C, остаток — столбец.
-  const std::size_t row = (blockIdx.x / tiles_x) * kTile + threadIdx.y;
-  const std::size_t col = (blockIdx.x % tiles_x) * kTile + threadIdx.x;
+  const std::size_t row = (blockIdx.x / tiles_x) * tile_size + threadIdx.y;
+  const std::size_t col = (blockIdx.x % tiles_x) * tile_size + threadIdx.x;
   if (row >= shape.m || col >= shape.n) {
     return;
   }
@@ -35,18 +35,18 @@ __global__ void __launch_bounds__(kTile* kTile)
   c[row * shape.n + col] = sum;
 }
 
-__global__ void __launch_bounds__(kTile* kTile)
+__global__ void __launch_bounds__(tile_size* tile_size)
     Tiled(Shape shape, unsigned tiles_x, const float* a, const float* b,
           float* c) {
-  __shared__ float tile_a[kTile][kTile];
-  __shared__ float tile_b[kTile][kTile];
+  __shared__ float tile_a[tile_size][tile_size];
+  __shared__ float tile_b[tile_size][tile_size];
 
   const unsigned x = threadIdx.x;
   const unsigned y = threadIdx.y;
-  const std::size_t row = (blockIdx.x / tiles_x) * kTile + y;
-  const std::size_t col = (blockIdx.x % tiles_x) * kTile + x;
+  const std::size_t row = (blockIdx.x / tiles_x) * tile_size + y;
+  const std::size_t col = (blockIdx.x % tiles_x) * tile_size + x;
   float sum = 0.0f;
-  for (std::size_t start = 0; start < shape.k; start += kTile) {
+  for (std::size_t start = 0; start < shape.k; start += tile_size) {
     const std::size_t a_col = start + x;
     const std::size_t b_row = start + y;
     tile_a[y][x] =
@@ -55,7 +55,7 @@ __global__ void __launch_bounds__(kTile* kTile)
         b_row < shape.k && col < shape.n ? b[b_row * shape.n + col] : 0.0f;
     __syncthreads();  // Оба тайла загружены.
 
-    for (unsigned p = 0; p < kTile; ++p) {
+    for (unsigned p = 0; p < tile_size; ++p) {
       sum += tile_a[y][p] * tile_b[p][x];
     }
     __syncthreads();  // Теперь можно перезаписать тайлы.
@@ -69,14 +69,14 @@ __global__ void __launch_bounds__(kTile* kTile)
 }  // namespace
 
 void LaunchMatmul(Shape shape, DeviceMatrices device, bool tiled) {
-  const auto tiles_x = static_cast<unsigned>((shape.n - 1) / kTile + 1);
-  const std::size_t tiles_y = (shape.m - 1) / kTile + 1;
+  const auto tiles_x = static_cast<unsigned>((shape.n - 1) / tile_size + 1);
+  const std::size_t tiles_y = (shape.m - 1) / tile_size + 1;
   const std::size_t tile_count = tiles_x * tiles_y;
   if (tile_count > std::numeric_limits<int>::max()) {
     throw std::runtime_error("Too many CUDA blocks");
   }
   const auto blocks = static_cast<unsigned>(tile_count);
-  const dim3 threads(kTile, kTile);
+  const dim3 threads(tile_size, tile_size);
   if (tiled) {
     Tiled<<<blocks, threads>>>(shape, tiles_x, device.a, device.b, device.c);
   } else {
