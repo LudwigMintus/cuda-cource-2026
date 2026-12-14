@@ -19,9 +19,9 @@
 
 namespace {
 
-constexpr unsigned kBlockSize = LAB1_BLOCK_SIZE;
-constexpr std::size_t kRepeats = 10;
-static_assert(kBlockSize >= 1 && kBlockSize <= 1024);
+constexpr unsigned block_size = LAB1_BLOCK_SIZE;
+constexpr std::size_t repeat_count = 10;
+static_assert(block_size >= 1 && block_size <= 1024);
 
 __device__ std::size_t ElementIndex(bool noncoalesced) {
   const std::size_t block = blockIdx.x;
@@ -103,7 +103,7 @@ std::array<double, 4> RunPass(const Input& input, bool noncoalesced,
                               const KernelTimer& timer) {
   const std::size_t size = input.size;
   const auto blocks =
-      static_cast<unsigned>((size + kBlockSize - 1) / kBlockSize);
+      static_cast<unsigned>((size + block_size - 1) / block_size);
 
   // В одном буфере пять участков по size элементов.
   float* x = device;
@@ -121,11 +121,11 @@ std::array<double, 4> RunPass(const Input& input, bool noncoalesced,
   const auto copied = Clock::now();
 
   const float kernel_ms = timer.Measure([&] {
-    Add<<<blocks, kBlockSize>>>(x, y, sum, size, noncoalesced);
+    Add<<<blocks, block_size>>>(x, y, sum, size, noncoalesced);
     CheckCuda(cudaGetLastError(), "launch Add");
-    Saxpy<<<blocks, kBlockSize>>>(x, y, input.alpha, saxpy, size, noncoalesced);
+    Saxpy<<<blocks, block_size>>>(x, y, input.alpha, saxpy, size, noncoalesced);
     CheckCuda(cudaGetLastError(), "launch Saxpy");
-    Relu<<<blocks, kBlockSize>>>(x, relu, size, noncoalesced);
+    Relu<<<blocks, block_size>>>(x, relu, size, noncoalesced);
     CheckCuda(cudaGetLastError(), "launch Relu");
   });
   const auto calculated = Clock::now();
@@ -138,7 +138,7 @@ std::array<double, 4> RunPass(const Input& input, bool noncoalesced,
           ElapsedMs(start, finish)};
 }
 
-double Median(std::array<double, kRepeats>& values) {
+double Median(std::array<double, repeat_count>& values) {
   std::sort(values.begin(), values.end());
   return (values[(values.size() - 1) / 2] + values[values.size() / 2]) / 2.0;
 }
@@ -148,7 +148,7 @@ double Median(std::array<double, kRepeats>& values) {
 GpuResult RunOnGpu(const Input& input, bool noncoalesced) {
   GpuResult result;
   result.values.resize(3 * input.size);
-  std::array<std::array<double, kRepeats>, 4> times;
+  std::array<std::array<double, repeat_count>, 4> times;
   const KernelTimer timer;
 
   float* pointer = nullptr;
@@ -158,7 +158,7 @@ GpuResult RunOnGpu(const Input& input, bool noncoalesced) {
   std::unique_ptr<float, decltype(&cudaFree)> device(pointer, cudaFree);
 
   RunPass(input, noncoalesced, device.get(), result.values, timer);  // Прогрев.
-  for (std::size_t repeat = 0; repeat < kRepeats; ++repeat) {
+  for (std::size_t repeat = 0; repeat < repeat_count; ++repeat) {
     const auto pass =
         RunPass(input, noncoalesced, device.get(), result.values, timer);
     for (std::size_t stage = 0; stage < pass.size(); ++stage) {
